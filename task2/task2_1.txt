@@ -1,0 +1,53 @@
+Alright — we can break this “monitor logs, metrics, and traces for Redis, CoreBanking, and MariaDB” task into three parallel tracks since each type of monitoring has a slightly different setup:
+1️⃣ Metrics
+We’ll use Prometheus ServiceMonitors (like you just did for k8s-api) to scrape from each service.
+
+    Redis
+
+        Install redis-exporter or enable Redis metrics endpoint.
+        Add a ServiceMonitor for it in your Helm chart (selector must match app: redis or whatever your Redis service label is).
+
+    MariaDB
+
+        Use mysqld-exporter (works for MariaDB).
+        Add ServiceMonitor for app: mariadb.
+
+    CoreBanking
+
+        Depends on its tech stack — if it’s HTTP-based, instrument it with Prometheus SDK or expose /metrics.
+        Add ServiceMonitor for it.
+
+2️⃣ Logs
+
+We’ll use Loki or ELK.
+
+    If you already have Loki + Promtail:
+
+        Make sure promtail is collecting logs from Redis, MariaDB, and CoreBanking pods.
+
+        This usually means checking the app label in Promtail’s scrape configs.
+
+3️⃣ Traces
+
+We’ll use OpenTelemetry or Jaeger.
+
+    Redis & MariaDB normally don’t produce traces themselves — but CoreBanking might.
+
+    Instrument CoreBanking app with OpenTelemetry SDK (or enable tracing if it’s built-in).
+
+    Configure OpenTelemetry Collector or Jaeger agent to collect and send traces.
+
+Execution plan
+
+    Check current monitoring stack — Prometheus, Grafana, Loki, Tempo already running?
+
+    For each service:
+
+        Verify labels in Kubernetes (kubectl get svc -n <namespace> --show-labels).
+
+        Add ServiceMonitor YAML.
+
+        For logs, check Promtail config.
+
+        For traces, set up instrumentation.
+

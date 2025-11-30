@@ -1,0 +1,127 @@
+(1) {{- define "_servicemonitor" -}}
+{{- $namespace := .Values.namespace | default "default" }}
+
+{{- if .Values.serviceMonitor.enabled }}
+{{- range $name := .Values.serviceMonitor.apps }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ $namespace }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+---
+{{- end }}
+{{- end }}
+{{- end }}
+
+
+........................
+{{ include "_servicemonitor" . }}
+........................
+
+namespace: default
+
+serviceMonitor:
+  enabled: true
+  apps:
+    - corebanking
+    - mariadb
+    - redis
+    
+...............................................................................................................................................................
+
+
+{{- define "_servicemonitor" -}}
+{{- $namespace := .Values.namespace | default "default" }}
+
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: all-metrics-services
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ $namespace }}
+  selector:
+    matchExpressions:
+      - key: app
+        operator: Exists
+  endpoints:
+    - port: metrics
+      interval: 30s
+{{- end }}
+{{- end }}
+
+
+.....................
+{{ include "_servicemonitor" . }}
+......................
+
+namespace: default
+serviceMonitor:
+  enabled: true
+  
+................
+
+How it works:
+selector.matchExpressions: instead of matching a specific name, it matches any Service that has an app label (so it won’t scrape random system stuff with no labels).
+port: metrics: ensures it only tries to scrape Services that expose a port named metrics.
+No .Values.serviceMonitor.apps list: totally automatic : as soon as a Service in that namespace has port "metrics" and an "app" label, it gets scraped.    
+
+  
+...............................................................................................................................................................
+
+
+{{- define "_servicemonitor" -}}
+{{- $namespace := .Values.namespace | default "default" }}
+{{- $apps := splitList "\n" (index .Chart.Annotations "servicemonitor.apps") }}
+
+{{- if .Values.serviceMonitor.enabled }}
+{{- range $name := $apps }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name | trim }}
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ $namespace }}
+  selector:
+    matchLabels:
+      app: {{ $name | trim }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+---
+{{- end }}
+{{- end }}
+{{- end }}
+
+.............................
+apiVersion: v2
+name: nextcba-library
+description: NextCBA Chart
+type: application
+version: 0.0.1
+
+annotations:
+  servicemonitor.apps: |
+    corebanking
+    mariadb
+    redis
+

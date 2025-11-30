@@ -1,0 +1,99 @@
+Infisical is an open-source secrets management platform.
+Its main purpose is to securely manage, store, and share sensitive information like:
+
+API keys
+Database credentials
+Cloud provider secrets
+Environment variables
+
+Why people use it:
+
+Centralized secrets storage → Instead of hardcoding secrets in code or configs, everything is managed in one place.
+Automatic syncing → You can sync environment variables directly into your dev environments, Docker, Kubernetes, CI/CD pipelines, etc.
+Access control → You can manage who has access to which secrets.
+Encryption → Secrets are encrypted end-to-end so even Infisical itself can’t read them.
+Versioning & audit logs → You can see changes, roll back, and track who accessed what.
+It’s kind of like Vault by HashiCorp or Doppler, but designed to be easier to set up and integrate.
+
+..............
+Do you want me to also show you how you’d typically use Infisical with a project (like Node.js, Python, or Docker)?
+...................
+
+
+Great question 👍 Let’s break it down step by step so you can understand how to use Infisical in practice.
+
+🔹 1. Do you need to clone it from GitHub?
+
+No, you don’t have to clone it.
+Infisical gives you two options:
+
+Cloud version (hosted by Infisical) – easiest, just sign up at https://infisical.com.
+
+Self-hosted version – you clone it from GitHub and run it yourself (e.g., in Docker or Kubernetes). This is for when you don’t want your secrets stored outside your own infra.
+
+Most people start with the cloud version for simplicity, then later self-host if they need full control.
+
+🔹 2. Install Infisical CLI
+
+Once you sign up, you’ll need the CLI tool. On Linux/macOS:
+curl -fsSL https://get.infisical.com/install.sh | sh
+
+Or with npm:
+npm install -g infisical
+
+
+Check it worked:
+infisical --version
+
+
+🔹 3. Login & Connect a Project
+
+Inside your project folder:
+infisical login
+
+This will open a browser and let you sign in to Infisical.
+Then you can pull secrets for your project:
+infisical init
+
+It will link your local folder with an Infisical project (where your secrets live).
+
+🔹 4. Add Secrets
+
+You can add environment variables via the Infisical dashboard (web UI) or CLI.
+Example CLI:
+
+infisical secrets set DATABASE_URL=postgres://user:pass@localhost:5432/db
+infisical secrets set API_KEY=12345
+
+🔹 5. Use Secrets in Your App
+Option A: Run app with secrets injected
+infisical run -- npm start
+
+This automatically injects secrets into your environment so your app sees them like normal process.env.VARIABLE.
+
+Option B: Generate a .env file
+
+infisical pull --env=dev --format=dotenv --out=.env
+Now your app can just load .env normally.
+
+🔹 6. In CI/CD or Docker/K8s
+
+CI/CD → add infisical run before your commands.
+
+Docker → mount env vars from Infisical.
+
+Kubernetes → there’s an Infisical operator that syncs secrets into your cluster.
+
+👉 So, to start using it quickly:
+
+Sign up on Infisical Cloud.
+
+Install CLI.
+
+infisical login inside your project.
+
+Add your secrets.
+
+Use infisical run or infisical pull to inject them into your app.
+
+Do you want me to walk you through an example with a Node.js app (showing how you’d actually load secrets in code), or would you prefer a Docker/Kubernetes example?

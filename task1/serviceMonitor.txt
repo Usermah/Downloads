@@ -1,0 +1,256 @@
+✅ Correct serviceMonitor values block (aligned with your deployment pattern)
+
+serviceMonitor:
+  enabled: true
+  metadata:
+    name: # OPTIONAL defaults to Chart Name
+    annotations: {}
+    labels: {}
+  spec:
+    selector: {}
+      # matchLabels:
+      #   app: corebanking
+    namespaceSelector: {}
+      # any: true
+    endpoints:
+      - port: http
+        path: /actuator/prometheus
+        interval: 30s
+        scrapeTimeout: 10s
+      - port: http-metrics
+        path: /metrics
+        interval: 30s
+        scrapeTimeout: 10s
+
+
+🔎 Why this is correct
+✅ Same shape as deployment:, service:, and endpoints: blocks.
+✅ Keeps metadata: and spec: separate, just like in native Kubernetes objects.
+✅ Makes it reusable:
+
+You can swap selectors depending on the app (Redis, MariaDB, CoreBanking, etc.).
+You can add multiple endpoints: under the same monitor (so one ServiceMonitor can scrape multiple ports/paths).
+
+✅ Your template (_servicemonitor.tpl) already matches this shape — it reads .Values.serviceMonitor.metadata and .Values.serviceMonitor.spec.
+
+
+🔧 Example for “scrape everything” (Redis + MariaDB + CoreBanking under one monitor)
+serviceMonitor:
+  enabled: true
+  metadata:
+    name: core-apps-monitor
+    annotations: {}
+    labels:
+      team: sre
+  spec:
+    selector:
+      matchLabels:
+        app.kubernetes.io/part-of: core-apps
+    namespaceSelector:
+      any: true
+    endpoints:
+      - port: http
+        path: /actuator/prometheus
+        interval: 30s
+        scrapeTimeout: 10s
+      - port: http-metrics
+        path: /metrics
+        interval: 30s
+        scrapeTimeout: 10s
+
+
+👉 Here I assume you label all your exporters/apps with something like app.kubernetes.io/part-of=core-apps, so one ServiceMonitor scrapes all of them. If each has different selectors, you’d deploy multiple ServiceMonitors, but each block would still follow this same structure.
+
+single service monitor:
+👉 Problem:
+You can only configure one app at a time (e.g. CoreBanking).
+If you want Redis & MariaDB too, you’d have to merge them into the same ServiceMonitor (which only works if they share the same selector labels — not the case here).
+To monitor three distinct apps, you’d need to deploy three Helm releases of the same chart, each with different values.
+
+multiple service monitor:
+
+👉 Advantages:
+You define all three apps (Redis, MariaDB, CoreBanking) in one values.yaml.
+Helm renders three separate ServiceMonitor manifests in a single release.
+Each monitor can have different selectors, endpoints, and scrape settings.
+You can disable one temporarily (enabled: false) without touching the others.
+
+| Feature                                   | `serviceMonitor:` (single)                  | `serviceMonitors:` (list)                          |
+| ----------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
+| Number of apps monitored                  | 1 per release                               | Many per release                                   |
+| Structure                                 | Simple, flat                                | Flexible, scalable                                 |
+| Use case                                  | Good if chart always monitors exactly 1 app | Best when chart manages multiple apps or exporters |
+| Your 3 apps (Redis, MariaDB, CoreBanking) | Would need 3 Helm releases (1 per app)      | 1 Helm release can cover all 3 apps                |
+
+Perfect 👍
+
+We’ll make your Helm chart support both serviceMonitor: (single) and serviceMonitors: (list).
+That way:
+If user defines a single ServiceMonitor, it renders one.
+If user defines multiple, it renders all of them.
+If both are empty, it renders nothing.
+
+
+
+.................This is the plane values.yaml without any app.......................
+# Option A: single serviceMonitor
+serviceMonitor:
+  enabled: false
+  metadata:
+    name: ""
+    labels: {}
+  spec: {}
+
+# Option B: multiple serviceMonitors
+serviceMonitors: []
+# Example:
+# serviceMonitors:
+#   - enabled: true
+#     metadata:
+#       name: redis-servicemonitor
+#       labels:
+#         app: redis-exporter
+#     spec:
+#       selector:
+#         matchLabels:
+#           app: redis-exporter
+#       namespaceSelector:
+#         any: true
+#       endpoints:
+#         - port: http-metrics
+#           path: /metrics
+#           interval: 30s
+#           scrapeTimeout: 10s
+
+.................After inputing two apps.......................
+# Option A: single serviceMonitor
+serviceMonitor:
+  enabled: false
+  metadata:
+    name: ""
+    labels: {}
+  spec: {}
+
+# Option B: multiple serviceMonitors
+serviceMonitors:
+  - enabled: true
+    metadata:
+      name: redis-servicemonitor
+      labels:
+        app: redis-exporter
+    spec:
+      selector:
+        matchLabels:
+          app: redis-exporter
+      namespaceSelector:
+        any: true
+      endpoints:
+        - port: http-metrics
+          path: /metrics
+          interval: 30s
+          scrapeTimeout: 10s
+
+  - enabled: true
+    metadata:
+      name: corebanking-servicemonitor
+      labels:
+        app: corebanking
+    spec:
+      selector:
+        matchLabels:
+          app: corebanking
+      namespaceSelector:
+        any: true
+      endpoints:
+        - port: http
+          path: /actuator/prometheus
+          interval: 30s
+          scrapeTimeout: 10s
+
+...............i will have this..........
+---
+# Source: nextcba-library/templates/k8s-api/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nextcba-library
+---
+# Source: nextcba-library/templates/k8s-api/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nextcba-library
+  
+  
+
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nextcba-library
+      app.kubernetes.io/instance: myrelease
+  template:
+    metadata:
+      annotations:
+        checksum/cm: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        
+      labels:
+        app.kubernetes.io/name: nextcba-library
+        app.kubernetes.io/instance: myrelease
+        app.kubernetes.io/version: ""
+        app.kubernetes.io/component: nextcba-library
+        app.kubernetes.io/part-of: nextcba-library
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: nextcba-library-0.0.1
+        app.kubernetes.io/name: nextcba-library
+        app.kubernetes.io/instance: myrelease
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      containers:
+      - name: nextcba-library
+        imagePullPolicy: Always
+---
+# Source: nextcba-library/templates/k8s-api/servicemonitor.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis-servicemonitor
+  labels:
+    app: redis-exporter
+spec:
+  endpoints:
+  - interval: 30s
+    path: /metrics
+    port: http-metrics
+    scrapeTimeout: 10s
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      app: redis-exporter
+---
+# Source: nextcba-library/templates/k8s-api/servicemonitor.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: corebanking-servicemonitor
+  labels:
+    app: corebanking
+spec:
+  endpoints:
+  - interval: 30s
+    path: /actuator/prometheus
+    port: http
+    scrapeTimeout: 10s
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      app: corebanking
+
+
+you’ll get:
+
+No ServiceMonitor if both serviceMonitor.enabled=false and serviceMonitors=[].
+One ServiceMonitor if you use the single serviceMonitor.
+Multiple ServiceMonitors if you fill the serviceMonitors list.

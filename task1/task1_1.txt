@@ -1,0 +1,2114 @@
+We started by noticing that in the Service manifest, the selector section was defined like this:
+
+............................................................................................................................................................
+
+
+We needed to know the right selector for ServiceMonitor because in Kubernetes (and specifically with Prometheus Operator), the ServiceMonitor doesn’t scrape everything automatically — it only scrapes endpoints from Services whose labels match the selector defined in the ServiceMonitor.
+
+If we put the wrong selector (for example, wrong app name or wrong label key/value), Prometheus will never find those services, meaning no metrics get scraped, even though the services are running.
+So checking the selector first ensures our ServiceMonitor matches exactly the labels of the target service (like app: corebanking, app: mariadb, or app: redis).
+
+As for the types of apps:
+
+    Corebanking → This is a business application (likely a custom app) that handles banking operations — account management, transactions, etc. It’s an application layer service.
+
+    MariaDB → This is a relational database server (SQL database). It stores structured data for the corebanking system (like customer records, transactions, configurations).
+
+    Redis → This is an in-memory key-value store (NoSQL). It’s often used for caching, fast data access, or message brokering to speed up the corebanking system.
+
+If you want, I can also explain how the ServiceMonitor selector and these app types connect in the full observability workflow so you can explain it clearly to others. Would you like me to do that now?
+You said:
+okay
+ChatGPT said:
+
+
+ChatGPT said:
+
+Alright — here’s the full picture connecting the ServiceMonitor selector and the app types to the observability setup:
+1. Why the selector matters in monitoring
+
+    Prometheus Operator doesn’t “guess” what to scrape.
+
+    Instead, it looks for ServiceMonitor objects in the cluster.
+
+    Each ServiceMonitor says:
+
+        What to scrape → via the selector.matchLabels.
+
+        Where to scrape → via the endpoints.port name (e.g., metrics).
+
+    The selector has to match the labels on the Kubernetes Service, not the Pod.
+    Example:
+
+    selector:
+      matchLabels:
+        app: corebanking
+
+    If the service is labeled app: banking-app instead, this ServiceMonitor will never work.
+
+Logic:
+If selector matches → Prometheus knows “where to look.”
+If selector mismatches → metrics are invisible to Prometheus.
+2. Where each app fits in
+You’re monitoring three different types of workloads:
+
+App	               Type of System				Role in Corebanking stack
+| --------------- | ------------------------------------- | ---------------------------------------------------------- |
+| **Corebanking** | Application service (custom/business) | Processes transactions, accounts, business logic           |
+| **MariaDB**     | Relational database (SQL)             | Stores structured data (customer info, transaction logs)   |
+| **Redis**       | In-memory NoSQL data store            | Provides fast caching, message queuing, or session storage |
+
+3. How the monitoring flow works
+
+    Service for each app → Exposes a metrics endpoint (e.g., /metrics) on a certain port.
+
+    ServiceMonitor for each app → Matches the service using correct labels + port name.
+
+    Prometheus → Reads the ServiceMonitor, finds the right Service, scrapes the metrics.
+
+    Grafana (optional) → Displays those metrics visually.
+
+    For logs → You’d have a logging stack (ELK, Loki, etc.).
+
+    For traces → You’d have a tracing stack (Jaeger, Tempo, etc.).
+
+If we didn’t match selectors correctly, Prometheus would never even reach Step 3, no matter how perfect the rest of the setup is.
+
+If you want, I can now draw you a visual diagram showing this connection between selectors, apps, and the monitoring flow so it’s crystal clear.
+Do you want me to create that diagram?
+
+
+ok now, redis, corebanking and mariaDB can they serve as selectoes
+ChatGPT said:
+
+Yes — Redis, Corebanking, and MariaDB can serve as selectors, but only if those exact values appear in the Service labels.
+
+Here’s the breakdown:
+1. What a selector actually matches
+
+A ServiceMonitor’s selector is looking for labels on a Kubernetes Service object.
+Example:
+
+selector:
+  matchLabels:
+    app: redis
+
+This will match only services with:
+
+metadata:
+  labels:
+    app: redis
+
+2. How your three apps fit in
+
+If your Services are labeled like this:
+
+# Redis Service
+metadata:
+  labels:
+    app: redis
+
+# Corebanking Service
+metadata:
+  labels:
+    app: corebanking
+
+# MariaDB Service
+metadata:
+  labels:
+    app: mariadb
+
+Then yes — "redis", "corebanking", and "mariadb" can be used directly as selector values.
+3. But here’s the catch
+
+    If your labels are different (e.g., app: my-bank-redis), then you cannot just write app: redis in the selector — it won’t match.
+
+    The selector must exactly match the label’s key-value pair on the Service.
+
+    In many setups, you don’t hardcode "redis" — you use whatever label convention your team has already defined.
+
+Short version:
+They can be selectors only if your Service labels already contain those exact names. If the labels differ, the selector must match the actual label values exactly.
+
+If you want, I can check with you how to confirm your actual Service labels in Kubernetes so we know the exact selector values to use. Would you like me to do that next?
+
+
+
+From what you’ve shown, the selector in each ServiceMonitor is the main place where things could break.
+
+Right now, all your ServiceMonitor definitions have something like this:
+
+selector:
+  matchLabels:
+    app: corebanking
+
+or
+
+selector:
+  matchLabels:
+    app: mariadb
+
+or
+
+selector:
+  matchLabels:
+    app: redis
+
+The issue
+
+A ServiceMonitor does not select Pods directly — it selects Services in the cluster that have matching labels.
+So if there’s no Service with the label app: corebanking, then Prometheus Operator will find nothing to scrape.
+
+From the nextcba-library deployment snippet you posted, your pod labels look like this:
+
+labels:
+  app.kubernetes.io/name: nextcba-library
+  app.kubernetes.io/instance: myrelease
+
+Notice:
+
+    There’s no app: corebanking, app: mariadb, or app: redis label in your YAML.
+
+    This means your ServiceMonitor selectors won’t match anything unless you have separate Services for corebanking, mariadb, and redis that actually have these labels.
+
+To fix
+
+You have two options:
+
+Option 1 – Align labels
+Make sure your Services (not Deployments) for each component have labels like:
+
+metadata:
+  labels:
+    app: corebanking
+
+Option 2 – Change ServiceMonitor selectors
+If you can’t change Service labels, then modify your _servicemonitor template to match the actual labels of the Services:
+
+selector:
+  matchLabels:
+    app.kubernetes.io/name: nextcba-library
+
+💡 In short:
+The selector must match Service labels, not Deployment or Pod labels, and not arbitrary names.
+If Redis, Corebanking, and MariaDB don’t have Services with those app: labels, Prometheus will never scrape them.
+
+If you want, I can rewrite your _servicemonitor helper so that it automatically matches the right labels from your existing Services instead of hardcoding app:. That will make it bulletproof.
+You said:
+ok do it
+ChatGPT said:
+
+Alright — here’s the main issue with your selectors and how to fix it.
+What’s Wrong
+
+Your ServiceMonitor objects are trying to select services with:
+
+selector:
+  matchLabels:
+    app: corebanking
+
+(or mariadb / redis)
+
+That means Prometheus will only monitor services whose labels match exactly:
+
+app: corebanking
+
+But in your YAML, the Deployment you showed for nextcba-library is using this style of labels instead:
+
+app.kubernetes.io/name: nextcba-library
+app.kubernetes.io/instance: myrelease
+
+And there’s no app: corebanking label anywhere.
+Same applies to mariadb and redis — unless your Service manifests for them also have those app: labels, the selectors will never match anything, meaning Prometheus will not scrape metrics.
+How to Fix
+
+You have two options:
+Option 1 — Match existing labels
+
+If your service has labels like:
+
+app.kubernetes.io/name: corebanking
+
+then change your ServiceMonitor selectors to:
+
+selector:
+  matchLabels:
+    app.kubernetes.io/name: corebanking
+
+Do the same for mariadb and redis.
+Option 2 — Add matching labels to your Services
+
+If you want to keep selector.matchLabels.app: corebanking in the ServiceMonitor, then make sure your Service manifests have:
+
+metadata:
+  labels:
+    app: corebanking
+
+(and same for mariadb / redis).
+Extra Note
+
+    ServiceMonitor matches Services, not Deployments.
+    So the label must be on the Service, not just on the Deployment or Pod template.
+
+    Also, you’re using a Helm helper:
+
+{{ include "_servicemonitor" (dict "name" "corebanking" "namespace" "default" ) }}
+
+That means it will always generate:
+
+app: corebanking
+
+as the selector.
+So either update that helper or add the correct labels to your Services.
+
+
+....
+
+Yes — you’ve basically created a Helm template helper (_servicemonitor) that acts like a small “function” where .name and .namespace are variables you pass in.
+
+Here’s the breakdown of how it works:
+1 — Your _servicemonitor definition
+
+{{- define "_servicemonitor" -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .name }}
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .namespace | default "default" }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+{{- end }}
+
+    {{ define "_servicemonitor" }} → Creates a reusable Helm template helper.
+
+    .name → This is a variable you pass in when you call it.
+
+    .namespace → Same as above, defaults to "default" if not passed.
+
+    app: {{ .name }} → This is the selector that Prometheus will use to find the Service.
+    It will match any service that has the label app: <value of .name>.
+
+2 — How you call it
+
+{{- if .Values.serviceMonitor.enabled }}
+{{ include "_servicemonitor" (dict "name" "corebanking" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "mariadb" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "redis" "namespace" "default" ) }}
+{{- end }}
+
+    The if checks .Values.serviceMonitor.enabled — so it only renders ServiceMonitors if enabled in values.yaml.
+
+    {{ include "_servicemonitor" (dict "name" "corebanking" ...) }} → This calls the helper and passes in a dictionary with name and namespace.
+
+    This means:
+
+        For the first call, .name = "corebanking", .namespace = "default".
+
+        So your rendered YAML for that one will have:
+
+        metadata:
+          name: corebanking
+        ...
+        selector:
+          matchLabels:
+            app: corebanking
+
+3 — The important consequence
+
+This setup only works if your Redis, MariaDB, and Corebanking Services have labels like:
+
+app: redis
+app: mariadb
+app: corebanking
+
+Otherwise, Prometheus won’t find them.
+
+If you want, I can adjust your helper so it matches app.kubernetes.io/name instead of app — then you don’t need to manually add app: labels to each service.
+
+Do you want me to update it that way so it’s safer?
+
+........
+
+
+You got that long YAML output because when you ran helm template (or helm install with dry-run),
+Helm rendered all your chart templates — not just the _servicemonitor one.
+
+Here’s what happened step-by-step:
+
+    Your _servicemonitor block
+
+{{- define "_servicemonitor" -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .name }}
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .namespace | default "default" }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+{{- end }}
+
+This is just a helper template — it’s not output unless you explicitly include it somewhere.
+
+    Your if block in servicemonitor.yaml
+
+{{- if .Values.serviceMonitor.enabled }}
+{{ include "_servicemonitor" (dict "name" "corebanking" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "mariadb" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "redis" "namespace" "default" ) }}
+{{- end }}
+
+This expands into three ServiceMonitor manifests (corebanking, mariadb, redis) when .Values.serviceMonitor.enabled is true.
+
+    Why you also saw Namespace and Deployment
+    Helm rendered every file under templates/ in your chart (namespace.yaml, deployment.yaml, servicemonitor.yaml, etc.)
+    So the final combined YAML included:
+
+        Namespace (from namespace.yaml)
+
+        Deployment (from deployment.yaml)
+
+        ServiceMonitor x 3 (from servicemonitor.yaml via your include calls)
+
+That’s why you saw:
+
+---
+# Source: nextcba-library/templates/k8s-api/namespace.yaml
+...
+---
+# Source: nextcba-library/templates/k8s-api/deployment.yaml
+...
+---
+# Source: nextcba-library/templates/k8s-api/servicemonitor.yaml (x3)
+...
+
+In short:
+Helm didn’t just run your _servicemonitor code — it rendered everything in the chart.
+The --- markers separate different manifests, and the # Source: comments show which file generated them.
+
+If you only want to see the _servicemonitor output, you’d need to:
+
+helm template myrelease . -s templates/k8s-api/servicemonitor.yaml
+
+That tells Helm to render just that file.
+
+If you want, I can rewrite your _servicemonitor so it auto-picks up the app label from the Deployment without you repeating names. That way you don’t hardcode "corebanking", "mariadb", "redis".
+Would you like me to?
+You said:
+but in the template i have other files than just deployment and namespace, why only them
+ChatGPT said:
+
+That’s because when you run helm template (or helm install), Helm only renders files that meet two conditions:
+
+    They are in the templates/ directory (or a subfolder like templates/k8s-api/).
+
+    Their conditional logic (like if, with, range) evaluates to true.
+
+So in your case:
+
+    Your namespace.yaml file was rendered because it either has no condition, or its condition evaluated to true.
+
+    Your deployment.yaml file was rendered because it also had no condition stopping it.
+
+    The ServiceMonitor templates you wrote with {{ include "_servicemonitor" ... }} were rendered only because .Values.serviceMonitor.enabled was true.
+
+    Any other files in your templates/ folder that:
+
+        Have {{ if ... }} conditions that evaluated to false
+
+        Or reference .Values keys that are missing / false
+
+        Or produce no YAML output (e.g., empty after Helm logic)
+
+    …will not appear in the rendered manifest.
+
+Basically, Helm “skips” anything that renders to empty output.
+
+If you want, I can show you how to check why the other templates didn’t render by looking at your chart’s values and the conditional blocks inside them.
+
+............................................................................................................................................................
+
+
+selector:
+  {{- include "nextcba.lib.selectorLabels" $ | nindent 4 }}
+
+This meant the selector labels weren’t hardcoded, but instead were coming from a helper template. To verify where they were being defined, we searched inside the Helm chart helpers and found in _helpers.tpl the block:
+
+{{- define "nextcba.lib.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "nextcba.lib.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+From there, we also checked the nextcba.lib.labels helper, which combines selector labels with extra common metadata.
+
+To see what labels were actually being rendered into the final YAML, we used:
+
+grep -A5 "labels:" rendered.yaml
+
+This scanned the already rendered rendered.yaml file and displayed 5 lines after each labels: occurrence. This let us confirm that the output looked like:
+
+labels:
+  app.kubernetes.io/name: nextcba-library
+  app.kubernetes.io/instance: corebanking
+  app.kubernetes.io/version: ""
+  app.kubernetes.io/component: nextcba-library
+  app.kubernetes.io/part-of: nextcba-library
+
+We then worked on adding ServiceMonitor resources so Prometheus would know where to scrape metrics. Instead of duplicating YAML for each service, we created a reusable helper template _servicemonitor in _helpers.tpl:
+
+{{- define "_servicemonitor" -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .name }}
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+{{- end }}
+
+We then modified the main template to conditionally render these ServiceMonitors when serviceMonitor.enabled is true in values.yaml:
+
+{{- if .Values.serviceMonitor.enabled }}
+{{ include "_servicemonitor" (dict "name" "corebanking" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "mariadb" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "redis" ) }}
+{{- end }}
+
+To enable this, we ensured values.yaml contained:
+
+serviceMonitor:
+  enabled: true
+
+Finally, after verifying the rendered output, we prepared to commit and push the changes.
+The commands we used:
+
+git add .
+git commit -m "feat: add ServiceMonitor templates for corebanking, mariadb, and redis so Prometheus knows where to look
+
+- Created reusable _servicemonitor helper template
+- Added conditional rendering based on serviceMonitor.enabled in values.yaml
+- Generates ServiceMonitor resources for corebanking, mariadb, and redis
+- Ensures Prometheus can discover and scrape metrics endpoints automatically"
+git push origin usa-dev
+
+This pushed our Helm chart updates so that Prometheus can now automatically discover and scrape metrics for the specified services without extra manual configuration.
+
+
+
+
+
+
+
+
+..................................CONFIGMAP..............................................
+I see what you’re doing — you’ve got a values.yaml structure for configMap that supports both commonConfigmaps (shared across all environments) and envConfigmaps (overridable per environment), and your _configmaps template tries to merge the two where the names match.
+
+From the snippet, here’s what’s happening step by step:
+
+1. values.yaml section
+
+configMap:
+  enabled: false
+  commonConfigmaps: []
+  envConfigmaps: []
+
+    commonConfigmaps: ConfigMaps used in all environments.
+
+    envConfigmaps: ConfigMaps specific to an environment, possibly overriding common ones.
+
+    Both take metadata and data fields.
+
+2. Template _configmaps
+
+{{- define "_configmaps" -}}
+{{- with .Values.configMap -}}
+{{- if .enabled -}}
+
+This checks if configMap.enabled is true. If not, nothing renders.
+
+3. Variables for easier reference
+
+{{- $envconf := .envConfigmaps -}}
+{{- $commonconf := .commonConfigmaps -}}
+
+Stores the two arrays into variables.
+
+4. Render common configmaps first
+
+{{- range .commonConfigmaps -}}
+...
+{{- range $envconf }}
+  {{- if eq .metadata.name $configName }}
+      {{- toYaml .data | nindent 2 }}
+  {{- end }}
+{{- end }}
+
+    Loops through commonConfigmaps.
+
+    Prints the data from the common config.
+
+    Then checks envConfigmaps for any with the same metadata.name — if found, adds its data keys (this effectively merges environment-specific keys into the common configmap).
+
+5. Render env-only configmaps
+
+{{- range .envConfigmaps -}}
+...
+{{- if not $currentEnv._exist }}
+  # This envConfigmap is unique → print as its own ConfigMap
+
+    Loops over envConfigmaps again.
+
+    Uses _exist flag to see if it was already rendered when merging with common ones.
+
+    If _exist is false → prints a new ConfigMap for it.
+
+6. Rendering logic
+This design ensures:
+
+    If an envConfigmap shares the same name as a commonConfigmap, it merges the data.
+
+    If an envConfigmap has a unique name, it renders separately.
+
+
+
+..................................CRONJOBS..............................................
+Alright — this part is your CronJobs Helm template and values definition.
+Let’s break it down into what it is, how it works, and the logic.
+1. What It Is
+
+This _cronjobs template dynamically generates Kubernetes CronJobs from the cronJob.cronjobs list in your values.yaml.
+It uses Helm includes (_metadataName, _container.template, _cm_sha256, _secrets_sha256, etc.) to fill in names, labels, annotations, and container details.
+
+CronJobs in Kubernetes are basically Jobs that run on a schedule (using cron syntax, e.g., "*/5 * * * *").
+2. How It Works
+
+    Top-level check:
+
+{{- with .Values.cronJob -}}
+{{- if .enabled -}}
+
+Only runs if cronJob.enabled is true.
+
+Loop through jobs:
+
+{{- range .cronjobs }}
+
+Loops over each CronJob in the list and generates a separate Kubernetes CronJob manifest.
+
+Metadata includes:
+
+    _metadataName → Sets the metadata.name.
+
+    _metadataAnnotations → Adds annotations from values.
+
+    _metadataLabels → Adds labels from values.
+
+Spec configuration:
+
+    Supports optional Kubernetes CronJob spec fields (concurrencyPolicy, failedJobsHistoryLimit, successfulJobsHistoryLimit, etc.).
+
+    Embeds a Job template under .spec.jobTemplate → defines how the job is executed when triggered.
+
+    Adds checksums of ConfigMaps & Secrets via:
+
+        {{- include "_cm_sha256" $ }}
+        {{- include "_secrets_sha256" $ }}
+
+        This forces a restart when configs/secrets change.
+
+    Container handling:
+
+        Uses _container.template to create the main container.
+
+        Supports optional sidecar containers.
+
+        Pulls all container details (image, resources, probes, env vars, volumes) from values.yaml.
+
+    Scheduling:
+
+        spec.schedule in values is mandatory for each job (cron syntax).
+
+        Other scheduling params like startingDeadlineSeconds and suspend are optional.
+
+3. Example Flow
+
+If you set in values.yaml:
+
+cronJob:
+  enabled: true
+  cronjobs:
+    - metadata:
+        name: cleanup-job
+      spec:
+        schedule: "0 0 * * *"
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                containers:
+                  image:
+                    repository: busybox
+                    tag: latest
+                  command: ["sh", "-c", "echo cleanup && rm -rf /tmp/*"]
+
+and run:
+
+helm template myrelease ./chart
+
+Helm will render:
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cleanup-job
+spec:
+  schedule: "0 0 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: cleanup-job
+            image: busybox:latest
+            command: ["sh", "-c", "echo cleanup && rm -rf /tmp/*"]
+
+4. Logic Summary
+
+    cronJob.enabled = master switch.
+
+    Loops over .cronjobs[] list → generates one manifest per job.
+
+    Pulls metadata, spec, and container config from values.
+
+    Injects config/secrets hashes to auto-restart jobs when config changes.
+
+    Supports sidecars, probes, affinity, tolerations, nodeSelector, and other pod-level settings.
+
+    Requires a schedule for each CronJob.
+
+
+
+..................................DAEMONSET..............................................
+
+Got it — this one is your DaemonSet Helm template plus its corresponding values.yaml configuration.
+Let’s break it down like I did for CronJobs — what it is, how it works, and the logic.
+1. What It Is
+
+A DaemonSet in Kubernetes ensures that exactly one Pod runs on each node (or on each selected node, based on nodeSelector / affinity).
+It’s typically used for workloads like:
+
+    Node monitoring agents (Datadog, Prometheus node-exporter)
+
+    Log collectors (Fluentd, Filebeat)
+
+    Node-level utilities
+
+This Helm template generates a DaemonSet only if daemonSet.enabled is true in values.yaml.
+2. How It Works
+Master Switch
+
+{{- if .enabled -}}
+
+Only renders the DaemonSet if enabled.
+Metadata
+
+Uses helper includes:
+
+    _metadataName → name of the DaemonSet
+
+    _metadataAnnotations → annotations
+
+    _metadataLabels → labels
+
+Selector
+
+selector:
+  matchLabels:
+    {{- include "dexcom.lib.selectorLabels" $ | nindent 6 }}
+
+Ensures Pods created by this DaemonSet are matched by a specific label set.
+Template Section
+
+Inside .spec.template:
+
+    Annotations — adds:
+
+        _cm_sha256 → checksum of ConfigMaps
+
+        _secrets_sha256 → checksum of Secrets
+        This triggers a rolling update if configs/secrets change.
+
+        Datadog + metrics annotations from helper templates.
+
+    Labels — standard + extra ones from values.
+
+Pod Spec
+
+    Affinity / NodeSelector / Tolerations → control where Pods run.
+
+    Containers —
+    Main container defined via _container.template helper, supports:
+
+        args, command
+
+        env, envFrom
+
+        image (repository, tag, pull policy)
+
+        livenessProbe, readinessProbe, startupProbe
+
+        resources
+
+        ports
+
+        volumeMounts
+
+    Sidecar container support — optional .sidecar block rendered as a separate container.
+
+    Init containers — optional .spec.initContainers.
+
+    Image pull secrets — hardcoded one cluster-artifactory-creds plus any extras from values.
+
+    Pod-level securityContext, serviceAccountName, restartPolicy, and termination grace period are configurable.
+
+DaemonSet-level Spec
+
+    minReadySeconds — how long a pod should be ready before it’s considered available.
+
+    revisionHistoryLimit — how many old ReplicaSets to keep.
+
+    updateStrategy — rolling update behavior.
+
+3. Example Flow
+
+If you set:
+
+daemonSet:
+  enabled: true
+  metadata:
+    name: log-agent
+  spec:
+    template:
+      spec:
+        containers:
+          image:
+            repository: fluent/fluentd
+            tag: v1.16
+          ports:
+            - containerPort: 24224
+              name: forward
+
+and run:
+
+helm template myrelease ./chart
+
+Helm outputs:
+
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: log-agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: log-agent
+  template:
+    metadata:
+      annotations:
+        checksum/config: ...
+        checksum/secret: ...
+    spec:
+      containers:
+      - name: log-agent
+        image: fluent/fluentd:v1.16
+        ports:
+        - containerPort: 24224
+
+4. Logic Summary
+
+    One pod per node → great for node-level tasks.
+
+    Auto-redeploy on config change via checksum annotations.
+
+    Highly configurable:
+
+        Node targeting (affinity, nodeSelector, tolerations)
+
+        Security (Pod + container securityContext)
+
+        Probes, resources, sidecars
+
+        Volume mounts & devices
+
+    Supports a hardcoded + extra imagePullSecrets.
+
+    Skips rendering entirely if .enabled is false.
+    
+    
+    ..................................DEPLOYMENT..............................................
+    
+    Alright — this Deployment Helm template follows almost the exact same structure and philosophy as the DaemonSet one we just walked through, but there are a few important differences in behavior and intended usage.
+1. What It Is
+
+A Deployment in Kubernetes manages a replicated set of Pods that can be scaled up/down and updated using rolling updates.
+You typically use this for:
+
+    Stateless applications (web APIs, workers)
+
+    Anything where multiple replicas can run across nodes for high availability.
+
+This Helm template generates a Deployment only if deployment.enabled: true in values.yaml.
+2. How It Works
+Master Switch
+
+{{- if .enabled -}}
+
+No Deployment will be rendered if disabled.
+Metadata
+
+Populated using _metadataName, _metadataAnnotations, _metadataLabels helpers.
+Replica Count Logic
+
+{{- if $.Values.horizontalPodAutoscaler }}
+  {{- if not $.Values.horizontalPodAutoscaler.enabled }}
+replicas: {{ .spec.replicas | default 1 }}
+  {{- end }}
+{{- else }}
+replicas: {{ .spec.replicas | default 1 }}
+{{- end }}
+
+    If you have an HPA defined and it’s enabled, Helm omits replicas (so HPA controls scaling).
+
+    Otherwise, uses .spec.replicas or defaults to 1.
+
+Selector
+
+Matches labels generated by nextcba.lib.selectorLabels.
+Pod Template
+
+Inside .spec.template:
+
+    Annotations — includes _cm_sha256 and _secrets_sha256 for config/secret change triggers.
+
+    Labels — standard labels plus any extra from .metadata.labels.
+
+    Affinity / NodeSelector / Tolerations — node placement rules.
+
+    Containers — main container built using _container.template, optional .sidecar container.
+
+    Init Containers — supported.
+
+    ImagePullSecrets — configurable.
+
+    Security Context — pod-level and container-level supported.
+
+    TerminationGracePeriodSeconds, serviceAccountName, restartPolicy, and other runtime settings are configurable.
+
+Deployment-level Spec
+
+    minReadySeconds, progressDeadlineSeconds, revisionHistoryLimit all configurable.
+
+    Standard rolling update behavior unless overridden elsewhere in Helm chart logic.
+
+3. Example Flow
+
+If your values.yaml contains:
+
+deployment:
+  enabled: true
+  spec:
+    replicas: 3
+    template:
+      spec:
+        containers:
+          image:
+            repository: nginx
+            tag: 1.25
+
+and no HPA enabled, the rendered Deployment will have:
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: <chart-name>
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: <chart-name>
+  template:
+    metadata:
+      annotations:
+        checksum/config: ...
+        checksum/secret: ...
+    spec:
+      containers:
+      - name: <chart-name>
+        image: nginx:1.25
+
+4. Key Differences from DaemonSet
+| Feature       | Deployment                                                              | DaemonSet                                     |
+| ------------- | ----------------------------------------------------------------------- | --------------------------------------------- |
+| Pod placement | Scattered across nodes, count defined by replicas                       | One per node (or selected nodes)              |
+| Scaling       | Manual replicas or HPA                                                  | No replicas field — scales with cluster nodes |
+| Use case      | Stateless, scalable apps                                                | Node-level agents/utilities                   |
+| Rollout       | Rolling updates with optional minReadySeconds & progressDeadlineSeconds | Rolling updates tied to node scheduling       |
+
+
+5. Logic Summary
+
+    Main goal: run a configurable number of identical pods, managed by Kubernetes for rolling updates & rollback.
+
+    Config change detection: _cm_sha256 & _secrets_sha256 annotations force updates when configs/secrets change.
+
+    Extremely flexible: supports init containers, sidecars, probes, resources, security context, affinities, and more.
+
+    HPA-aware: automatically skips replicas when horizontalPodAutoscaler is enabled.
+
+    ..................................JOBS..............................................
+    
+    Alright — this Job Helm template is designed to let you define multiple Kubernetes Jobs declaratively through values.yaml, with each job getting its own metadata, spec, and pod template.
+1. What It Is
+
+A Job in Kubernetes runs one or more Pods until completion. Unlike a Deployment or DaemonSet, Jobs:
+
+    Do not run forever.
+
+    Stop after they succeed (or fail after hitting backoff/retry limits).
+
+    Are useful for one-time or batch tasks (migrations, data processing, cleanup).
+
+This Helm logic lets you define:
+
+    Multiple jobs (.Values.job.jobs is a list)
+
+    Per-job metadata (name, labels, annotations)
+
+    Full pod template (affinity, containers, volumes, etc.)
+
+2. How It Works
+Master Switch
+
+{{- if .enabled }}
+
+If .Values.job.enabled is false → no Jobs will be rendered.
+Multiple Jobs
+
+{{- range .jobs }}
+---
+apiVersion: batch/v1
+kind: Job
+
+Loops over each job in .Values.job.jobs so you can have job1, job2, etc., each producing its own manifest.
+Job Spec Settings
+
+Optional fields pulled directly from values:
+
+    activeDeadlineSeconds → time limit before Kubernetes kills it.
+
+    backoffLimit → retry count on failure (default 6).
+
+    completionMode → NonIndexed (default) or Indexed (per-item completion tracking).
+
+    completions → how many successful pods before job is considered complete.
+
+    parallelism → how many pods run in parallel.
+
+    podFailurePolicy → define rules for retry or fail-fast.
+
+    selector / manualSelector → custom pod label matching.
+
+    suspend → pause job before it starts.
+
+Pod Template
+
+Each job’s .spec.template follows the same pod-building logic as your DaemonSet/Deployment:
+
+    Metadata → from _metadataName, _metadataAnnotations, _metadataLabels.
+
+    Affinity, NodeSelector, Tolerations → node placement rules.
+
+    Containers → rendered from _container.template (main + optional sidecar).
+
+    InitContainers supported.
+
+    Probes (liveness/readiness/startup) supported.
+
+    ImagePullSecrets supported.
+
+    Security Context supported.
+
+    Volumes / VolumeMounts supported.
+
+    restartPolicy (Jobs usually use Never or OnFailure, but can override).
+
+Job Cleanup
+
+ttlSecondsAfterFinished
+
+Kubernetes will garbage-collect finished Jobs after this many seconds if set.
+3. Example Flow
+
+If your values.yaml contains:
+
+job:
+  enabled: true
+  jobs:
+  - metadata:
+      name: migrate-db
+    spec:
+      backoffLimit: 3
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: migrate
+            image:
+              repository: myregistry/migrate
+              tag: "1.0.0"
+
+You get:
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-db
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: migrate
+        image: myregistry/migrate:1.0.0
+
+4. Logic Summary
+
+    Main goal: allow defining many jobs at once, each with full pod spec control.
+
+    Highly flexible: almost every Job and Pod field is configurable via .Values.
+
+    Reuses: _metadata* helpers for naming/labels and _container.template for container rendering.
+
+    Not scheduled repeatedly → Unlike a CronJob, this only runs once unless re-applied.
+
+
+
+    ..................................NAMESPACE..............................................
+    Alright — here’s what’s going on with your namespace Helm template and values.
+1. What this template is
+
+The code you pasted defines a Helm named template called "_namespace" which creates a Kubernetes Namespace resource based on the values you provide in values.yaml.
+2. How it works step-by-step
+Template definition
+
+{{- define "_namespace" -}}
+{{- with .Values.namespace -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+{{- $_ := set . "root" $ -}}
+{{- include "_metadataName" . | nindent 2 }}
+{{- include "_metadataAnnotations" . | nindent 2 }}
+{{- include "_metadataLabels" . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+Logic explained:
+
+    {{- define "_namespace" -}}
+    This is a named template in Helm. It won’t run unless you explicitly call it with {{ include "_namespace" . }}.
+
+    {{- with .Values.namespace -}}
+    This switches the scope to whatever is inside the namespace: block in your values.yaml.
+    If nothing is provided, it will skip rendering.
+
+    apiVersion: v1 & kind: Namespace
+    Standard Kubernetes namespace resource.
+
+    metadata:
+    The three include calls pull in metadata sub-templates:
+
+        _metadataName → sets the namespace name.
+
+        _metadataAnnotations → adds annotations.
+
+        _metadataLabels → adds labels.
+
+    {{- $_ := set . "root" $ -}}
+    This is a little Helm trick: it stores the root scope in .root inside this context so the sub-templates can still reference top-level values if needed.
+
+    {{- end }} closes the with block.
+
+values.yaml example
+
+namespace:
+  metadata:
+    name: my-custom-namespace
+    annotations:
+      environment: dev
+    labels:
+      app.kubernetes.io/part-of: corebanking
+
+How it’s included
+
+{{ include "_namespace" . }}
+
+This actually tells Helm to render the _namespace template with the full .Values context.
+3. Logic Summary
+
+This setup lets you optionally create a namespace for your chart if you specify it in values.yaml.
+If you don’t, Helm won’t render a namespace at all.
+It also centralizes name, labels, and annotations logic by reusing _metadataName, _metadataAnnotations, and _metadataLabels so you keep consistent naming across all resources.
+4. Your provided values.yaml snippet
+
+namespace:
+  metadata:
+    name: # OPTIONAL defaults to Chart Name
+    annotations: {}
+    labels: {}
+
+This means:
+
+    If name is empty, it will default to the Helm chart name.
+
+    You can add annotations or labels as needed.
+
+    Empty {} means no annotations or labels unless you fill them.
+
+..................................SEALEDSECRET..............................................
+
+
+Alright — let’s break this down so you can clearly explain it to anyone reviewing your Kubernetes Helm chart.
+1. What the sealedSecret section in values.yaml is
+
+    Purpose:
+    This section in values.yaml is where you configure SealedSecrets (a Bitnami Kubernetes controller that allows you to store encrypted secrets in Git).
+
+        enabled: false means it won’t create any SealedSecrets by default.
+
+        secrets: [] is an array where each entry defines one sealed secret, its metadata, and its encrypted key-value pairs.
+
+    Logic:
+    When enabled: true, Helm will loop over each item in .secrets and render a SealedSecret manifest using your template.
+
+2. What the _sealedSecret template in sealedSecret.yaml does
+
+    Purpose:
+    This template contains the actual Kubernetes manifest generation logic.
+
+    Flow:
+
+        Check if sealed secrets are enabled
+
+{{- if .enabled -}}
+
+Only runs if enabled: true.
+
+Loop through each secret in .Values.sealedSecret.secrets
+
+        {{- range .secrets -}}
+
+        Render a SealedSecret resource with:
+
+            apiVersion: bitnami.com/v1alpha1
+
+            kind: SealedSecret
+
+            Metadata (name, annotations, labels) injected from helper templates like _metadataName
+
+            spec.encryptedData — your encrypted keys/values
+
+            A template section that defines the final unsealed Secret’s metadata and type.
+
+3. How {{ include "_sealedSecret" . }} ties it together
+
+    In your main Helm manifest list, you call:
+
+    {{ include "_sealedSecret" . }}
+
+    This “includes” the above template, passing in the current .Values context.
+    It means: If sealed secrets are enabled in values.yaml, loop through them and generate YAML for each.
+
+4. Example logic flow with commands
+
+Here’s the step-by-step process if you were to enable and deploy:
+
+# 1️⃣ Edit values.yaml to enable SealedSecrets
+vi values.yaml
+# Change:
+# sealedSecret:
+#   enabled: false
+# to:
+# sealedSecret:
+#   enabled: true
+#   secrets:
+#     - metadata:
+#         name: app-secret
+#       encryptedData:
+#         DB_PASSWORD: "Ag....=="   # encrypted string from kubeseal
+
+# 2️⃣ Render the manifest to see the generated YAML
+helm template mychart/ -f values.yaml
+
+# 3️⃣ Apply it to the cluster
+helm upgrade --install my-release mychart/ -f values.yaml
+
+# 4️⃣ The SealedSecrets controller will detect the SealedSecret resource
+# and generate a normal Kubernetes Secret in the same namespace
+kubectl get secrets
+kubectl describe secret app-secret
+
+5. Why this is useful
+
+    Security: You can commit encrypted secrets to Git safely — only the cluster’s private key can decrypt them.
+
+    Automation: The Helm chart automates generating correct YAML so you don’t need to manually write the manifest.
+
+    Consistency: Labels, annotations, and naming are applied using helper templates (_metadataName, _metadataLabels, etc.) for uniformity across resources.
+    
+
+..................................SERVICE..............................................
+
+
+Alright — I’ll explain both the _namespace and _service templates you pasted, along with their logic and relationship to values.yaml.
+1. Namespace Template (_namespace)
+
+File snippet:
+
+{{- define "_namespace" -}}
+{{- with .Values.namespace -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+{{- $_ := set . "root" $ -}}
+{{- include "_metadataName" . | nindent 2 }}
+{{- include "_metadataAnnotations" . | nindent 2 }}
+{{- include "_metadataLabels" . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+values.yaml example:
+
+namespace:
+  metadata:
+    name: # OPTIONAL defaults to Chart Name
+    annotations: {}
+    labels: {}
+
+Explanation:
+
+    This is a Helm named template (_namespace) that generates a Kubernetes Namespace manifest if Values.namespace is set.
+
+    with .Values.namespace → Enters the namespace block from values.yaml.
+
+    {{ $_ := set . "root" $ }} → Injects the root Helm context into .root, so helper templates can still access global values.
+
+    include "_metadataName" etc. → Pulls in other helper templates to populate metadata.name, metadata.annotations, and metadata.labels.
+
+    The name in values.yaml is optional — if not set, helpers probably default it to the Helm chart’s name.
+
+Logic:
+This lets you define a namespace from within the chart instead of manually creating it outside. If the namespace block is empty, Helm just won’t render this resource.
+2. Service Template (_service)
+
+File snippet:
+
+{{- define "_service" -}}
+{{- with .Values.service -}}
+{{- if .enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+{{- $_ := set . "root" $ -}}
+{{- include "_metadataName" . | nindent 2 }}
+{{- include "_metadataAnnotations" . | nindent 2 }}
+{{- include "_metadataLabels" . | nindent 2 }}
+spec:
+  {{- with .spec.type }}
+  type: {{ . }}
+  {{- end }}
+  {{- with .spec.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  ports:
+  {{- with .spec.ports }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+  selector:
+    {{- include "nextcba.lib.selectorLabels" $ | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+values.yaml example:
+
+service:
+  enabled: false
+  metadata:
+    name: # OPTIONAL defaults to Chart Name
+    annotations: {}
+    labels: {}
+  spec:
+    type: "" # default ClusterIP
+    externalTrafficPolicy: "" # optional
+    ports:
+    - port: 80
+      targetPort: 8080
+      protocol: TCP
+      name: tcp-80
+
+Explanation:
+
+    Another Helm named template that creates a Kubernetes Service.
+
+    if .enabled → Service is only created if you explicitly set service.enabled: true in values.yaml.
+
+    metadata is built the same way as namespace — using helper templates.
+
+    spec.type could be ClusterIP, NodePort, or LoadBalancer.
+
+    spec.externalTrafficPolicy applies mainly to LoadBalancers or NodePorts (affects client IP preservation).
+
+    spec.ports is a list of ports exposed by the service.
+
+    Important part:
+
+selector:
+  {{- include "nextcba.lib.selectorLabels" $ | nindent 4 }}
+
+This matches the pods created by your Deployment/StatefulSet so traffic can be routed.
+That helper returns the correct app.kubernetes.io/name and app.kubernetes.io/instance labels.
+
+Logic:
+This service is basically a network endpoint definition for your app. It connects incoming requests to the correct pods based on matching labels.
+
+If you want, I can now continue explaining in this same deep + logical breakdown style for each of the remaining Kubernetes files (deployment, job, statefulset, virtualservice, servicemonitor, helpers.tpl, pod.tpl) so that when someone asks you, you can narrate everything smoothly — including why each helper and .Values field exists.
+
+Do you want me to continue with Deployment next?
+You said:
+
+
+..................................SERVICEACCOUNT..............................................
+
+Got it — you’ve got the serviceAccount values block, the {{ include "_serviceAccount" . }} call in your manifest, and the _serviceAccount helper template itself.
+
+The structure matches what you’ve shown for your namespace and service helpers — the values.yaml side defines configuration, and _serviceAccount renders the YAML only if .enabled is true.
+
+Right now the automountServiceAccountToken, imagePullSecrets, and secrets fields in your helper are placed directly under metadata — but in Kubernetes YAML, automountServiceAccountToken, imagePullSecrets, and secrets are top-level fields of a ServiceAccount object, not part of metadata.
+
+So the correct rendering logic should look like this in _serviceAccount:
+
+{{- define "_serviceAccount" -}}
+{{- with .Values.serviceAccount -}}
+{{- if .enabled -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  {{- $_ := set . "root" $ -}}
+  {{- include "_metadataName" . | nindent 2 }}
+  {{- include "_metadataAnnotations" . | nindent 2 }}
+  {{- include "_metadataLabels" . | nindent 2 }}
+{{- with .automountServiceAccountToken }}
+automountServiceAccountToken: {{ . }}
+{{- end }}
+{{- with .imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .secrets }}
+secrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+That way, the final YAML output would be valid for Kubernetes when .enabled: true in your values.yaml.
+
+Do you want me to go ahead and align namespace, service, and serviceAccount helpers so they’re all consistently structured and ready for Helm rendering?
+
+
+..................................STAEFULSET..............................................
+
+
+Alright — this is a big one, so let’s go step-by-step.
+You’ve got two pieces:
+
+    The values.yaml configuration for statefulSet
+
+    The _statefulSet Helm template helper that renders it
+
+1️⃣ values.yaml structure (your statefulSet: block)
+
+This is the user-configurable settings that drive whether and how the StatefulSet manifests will be generated.
+
+    enabled → Boolean that controls whether the _statefulSet template actually renders the Kubernetes StatefulSet.
+    If false → the template outputs nothing.
+
+    metadata
+
+        name → Optional override for the StatefulSet name (defaults to chart name if not set).
+
+        annotations → Optional key-value annotations applied to the StatefulSet object itself.
+
+        labels → Optional key-value labels applied to the StatefulSet object itself.
+
+    spec → Mirrors the spec section of a Kubernetes StatefulSet.
+    Inside:
+
+        minReadySeconds → Delay before marking a Pod as ready after it starts (K8s default: 0).
+
+        podManagementPolicy → OrderedReady (default) or Parallel — controls pod startup order.
+
+        replicas → Number of pod replicas to run.
+
+        revisionHistoryLimit → Number of old revisions to keep (default: 10).
+
+        serviceName → Mandatory — StatefulSets must be linked to a Headless Service name for stable DNS.
+
+        template → Pod template:
+
+            metadata → Annotations/labels for the Pods (NOT the StatefulSet itself).
+
+            spec → PodSpec configuration:
+
+                affinity → Node/Pod placement rules.
+
+                containers → Your main application containers.
+
+                    args, command, env, envFrom → How containers start and where they get env vars.
+
+                    image → repository (mandatory), optional tag, pullPolicy.
+
+                    Probes → livenessProbe, readinessProbe, startupProbe.
+
+                    ports → List of container ports to expose.
+
+                    resources → Requests/limits for CPU/memory.
+
+                    volumeDevices & volumeMounts → Attach storage.
+
+                    sidecar → Optional extra container following the same structure.
+
+                dnsPolicy, imagePullSecrets, initContainers, nodeSelector, restartPolicy, serviceAccountName, securityContext, terminationGracePeriodSeconds, tolerations, volumes.
+
+        updateStrategy → Rolling update strategy for StatefulSet pods.
+
+        volumeClaimTemplates → Defines PVCs to be created per pod.
+
+2️⃣ _statefulSet template
+
+This is the logic that turns the values.yaml into actual Kubernetes YAML.
+
+Key points in your template:
+a. Rendering only when enabled
+
+{{- with .Values.statefulSet -}}
+{{- if .enabled -}}
+
+It wraps the whole thing so nothing renders if enabled: false.
+b. Metadata
+
+metadata:
+{{- $_ := set . "root" $ -}}
+{{- include "_metadataName" . | nindent 2 }}
+{{- include "_metadataAnnotations" . | nindent 2 }}
+{{- include "_metadataLabels" . | nindent 2 }}
+
+    It uses helper templates (_metadataName, _metadataAnnotations, _metadataLabels) to populate name/annotations/labels dynamically.
+
+    The $_ := set . "root" $ trick passes the root context to sub-includes so they can still access global chart values.
+
+c. Spec basics
+
+spec:
+  minReadySeconds: ...
+  podManagementPolicy: ...
+  replicas: ...
+  revisionHistoryLimit: ...
+  selector:
+    matchLabels:
+      {{- include "dexcom.lib.selectorLabels" $ | nindent 6 }}
+  serviceName: {{ .serviceName | default "ERROR No ServicName Specified" }}
+
+    These map directly to Kubernetes StatefulSet.spec fields.
+
+    selector.matchLabels defines which pods this StatefulSet manages — your helper "dexcom.lib.selectorLabels" sets standard labels.
+
+    serviceName must match a headless service name.
+
+d. Pod template metadata
+
+template:
+  metadata:
+    annotations:
+      {{- include "_cm_sha256" $ | nindent 8 }}
+      {{- include "_secrets_sha256" $ | nindent 8 }}
+      {{- include "dexcom.lib.anno.datadog" $ | nindent 8 }}
+      {{- include "dexcom.lib.anno.metrics" $ | nindent 8 }}
+    labels:
+      {{- include "dexcom.lib.standardLabels" $ | nindent 8 }}
+      {{- include "dexcom.lib.labels" $ | nindent 8 }}
+
+    Annotations include hashes of ConfigMaps/Secrets so rolling updates happen when they change.
+
+    Labels come from standard/global helpers.
+
+e. PodSpec
+
+spec:
+  affinity: ...
+  containers:
+    {{- include "_container.template" . | nindent 6 }}
+    {{- if sidecar }}...{{- end }}
+  dnsPolicy: ...
+  imagePullSecrets:
+    - name: cluster-artifactory-creds
+  initContainers: ...
+  nodeSelector: ...
+  restartPolicy: ...
+  serviceAccountName: ...
+  securityContext: ...
+  terminationGracePeriodSeconds: ...
+  tolerations: ...
+  volumes: ...
+
+    Handles every PodSpec field.
+
+    Sidecar handling is explicit — same _container.template include as main container.
+
+    Default imagePullSecret (cluster-artifactory-creds) is always included.
+
+f. Update strategy
+
+updateStrategy:
+  {{- toYaml . | nindent 4}}
+
+    Allows configuration of rolling updates or on-delete.
+
+g. Volume Claim Templates
+
+volumeClaimTemplates:
+  - ...
+
+    StatefulSets support per-pod PVCs — this makes it configurable.
+
+3️⃣ Why this is structured this way
+
+    Flexibility: Nearly every StatefulSet field is exposed in values.yaml so you don’t need to touch templates.
+
+    Reusability: _statefulSet is a helper so it can be included anywhere without repeating YAML logic.
+
+    Helm best practices:
+
+        include and nindent ensure valid YAML indentation.
+
+        .enabled gate prevents empty resources from being rendered.
+
+        Passing root context lets sub-templates still access global .Values and .Chart data.
+
+        ConfigMap/Secret hashes in annotations trigger rolling restarts when config changes.
+
+If you want, I can rewrite _statefulSet so the indentation and field ordering exactly match Kubernetes API spec — right now, yours is mostly correct, but there are a couple of nesting details that could cause Helm to output invalid YAML in edge cases.
+
+Do you want me to fix and optimize it so it’s guaranteed to render valid StatefulSets every time?
+You said:
+..................................VIRTUALSERVICE..............................................
+
+
+I see what you’re doing — you’re showing me your values.yaml sections (serviceAccount and virtualService) along with their corresponding Helm template helpers (_serviceAccount and _virtualService).
+
+This structure works fine, but in both cases:
+
+    The enabled flag acts as a master switch — the entire Kubernetes manifest won’t render unless it’s set to true.
+
+    The helpers (_serviceAccount and _virtualService) pull data from .Values, and the {{ $_ := set . "root" $ }} bit is there to ensure child includes still have access to the top-level chart values.
+
+    You’re already using toYaml and proper nindent for formatting, which means empty arrays like [] will simply not appear in the output if the user leaves them empty.
+
+If you want, I can rewrite these two templates so they:
+
+    Merge with default values (avoiding nil issues).
+
+    Only print non-empty fields.
+
+    Keep consistent indentation so Istio and Kubernetes manifests validate cleanly.
+
+Do you want me to show you that cleaned-up version of both?
+You said:
+EXPLAIN it as you did for the previous, all it logic
+ChatGPT said:
+
+
+..........continue...........
+
+Alright — let’s break down the virtualService section and its Helm logic, just like I did for the serviceAccount one earlier.
+1. Values structure (values.yaml)
+
+virtualService:
+  enabled: false
+  metadata:
+    name: # OPTIONAL defaults to Chart Name
+    annotations: {}
+    labels: {}
+  spec:
+    gateways: []
+    hosts: []
+    http: []
+    tcp: []
+    tls: []
+    exportTo: []
+
+Purpose of each field:
+
+    enabled
+    Controls whether the VirtualService manifest will be rendered at all.
+
+        true → Render the VirtualService.
+
+        false → Skip it completely.
+
+    metadata
+
+        name → Optional. If omitted, the chart’s default name will be used.
+
+        annotations & labels → Metadata for the VirtualService resource, typically for tooling, tracking, or Istio filters.
+
+    spec
+
+        gateways → List of Istio Gateways this VirtualService will be bound to. If empty, Istio defaults may apply.
+
+        hosts → Hostnames or domains that this VirtualService will match against.
+
+        http → Rules for HTTP routing (e.g., match path prefixes, direct to certain service versions).
+
+        tcp → Rules for TCP routing.
+
+        tls → Rules for TLS routing.
+
+        exportTo → Defines namespace visibility for this VirtualService.
+
+2. Template logic (_virtualService.tpl)
+
+{{- define "_virtualService" -}}
+{{- with .Values.virtualService -}}
+{{- if .enabled -}}
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+{{- $_ := set . "root" $ -}}
+{{- include "_metadataName" . | nindent 2 }}
+{{- include "_metadataAnnotations" . | nindent 2 }}
+{{- include "_metadataLabels" . | nindent 2 }}
+spec:
+  {{- with .spec.gateways }}
+  gateways:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .spec.hosts }}
+  hosts:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .spec.http }}
+  http:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .spec.tcp }}
+  tcp:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .spec.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .spec.exportTo }}
+  exportTo:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+Step-by-step logic flow:
+
+    {{- define "_virtualService" -}}
+
+        Creates a reusable Helm partial function named _virtualService.
+
+    {{- with .Values.virtualService -}}
+
+        Sets the current context to .Values.virtualService for easier access.
+
+        Inside this block, .enabled means .Values.virtualService.enabled.
+
+    {{- if .enabled -}}
+
+        Only proceed to render the manifest if enabled: true in values.yaml.
+
+        If false → nothing gets rendered.
+
+    YAML header:
+
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+
+    Defines that this is an Istio VirtualService resource.
+
+metadata: section
+
+    {{ $_ := set . "root" $ }} → This stores the root chart context in .root so sub-includes can still access global chart values.
+
+    {{- include "_metadataName" . | nindent 2 }} → Inserts the metadata name (either from .Values.virtualService.metadata.name or chart default).
+
+    {{- include "_metadataAnnotations" . | nindent 2 }} → Inserts annotations if provided.
+
+    {{- include "_metadataLabels" . | nindent 2 }} → Inserts labels if provided.
+
+spec: section
+
+    Each block (gateways, hosts, http, tcp, tls, exportTo) is wrapped in:
+
+        {{- with .spec.gateways }}
+        gateways:
+          {{- toYaml . | nindent 4 }}
+        {{- end }}
+
+            with means: only render if the value is non-empty.
+
+            toYaml → Converts the value into valid YAML syntax (works for lists & maps).
+
+            nindent 4 → Indents by 4 spaces for correct YAML nesting.
+
+        This prevents empty sections from appearing in the manifest.
+
+    End of blocks
+
+        {{- end }} closes the if .enabled condition.
+
+        Another {{- end }} closes the with .Values.virtualService.
+
+        Final {{- end }} closes the define.
+
+✅ Key Advantages of This Setup:
+
+    Clean output → No empty YAML fields.
+
+    Flexible → User controls everything from values.yaml.
+
+    Safe defaults → Skips rendering unless explicitly enabled.
+
+    Reusable helper → The _virtualService block can be included anywhere in the chart.
+
+If you want, I can now also explain how the metadata helpers like _metadataName, _metadataAnnotations, _metadataLabels work, since they are part of the magic here.
+
+Do you want me to go into those next?
+
+..................................SERVICEMONITORING..............................................
+
+
+Alright — let’s break this down exactly like I did for your previous explanation so you see all the moving parts and logic clearly.
+Values definition
+
+You have this in values.yaml (or similar):
+
+serviceMonitor:
+  enabled: true
+
+This is the switch that controls whether or not the ServiceMonitor manifests get generated.
+
+    true → render the ServiceMonitor YAML.
+
+    false → skip it entirely.
+
+Template structure in the Helm chart
+1️⃣ Conditional rendering block
+
+{{- if .Values.serviceMonitor.enabled }}
+{{ include "_servicemonitor" (dict "name" "corebanking" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "mariadb" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "redis" "namespace" "default" ) }}
+{{- end }}
+
+Logic:
+
+    First, {{- if .Values.serviceMonitor.enabled }} checks the flag from values.yaml.
+
+    If it’s true, it will generate three ServiceMonitors:
+
+        corebanking in default namespace
+
+        mariadb in default namespace
+
+        redis in default namespace
+
+    Each is created using the _servicemonitor helper function, passing a small dictionary (dict) with:
+
+        name → name of the app
+
+        namespace → where it lives
+
+    The --- in between means each ServiceMonitor is a separate YAML document.
+
+If .Values.serviceMonitor.enabled is false, none of these will be rendered.
+2️⃣ The _servicemonitor helper template
+
+{{- define "_servicemonitor" -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .name }}
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .namespace | default "default" }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+{{- end }}
+
+Logic:
+
+    {{- define "_servicemonitor" -}}
+    This defines a reusable block that can be included multiple times with different values.
+
+    apiVersion: monitoring.coreos.com/v1 & kind: ServiceMonitor
+    This is the CRD provided by the Prometheus Operator — it tells Prometheus which service to scrape metrics from.
+
+    metadata.name
+    Uses {{ .name }} from the dictionary passed in the include.
+
+    labels.release: prometheus
+    Important: This label must match the prometheus release name in your cluster, so Prometheus knows to pick it up.
+
+    spec.namespaceSelector.matchNames
+    Targets services in the given namespace ({{ .namespace }}) or defaults to "default".
+
+    spec.selector.matchLabels.app: {{ .name }}
+    This means the ServiceMonitor will match any Kubernetes Service with app=<name> label.
+    (For example, a service like this:)
+
+    metadata:
+      labels:
+        app: corebanking
+
+    spec.endpoints
+
+        port: metrics → The Kubernetes Service must expose a port named "metrics".
+
+        interval: 30s → Prometheus scrapes every 30 seconds.
+
+3️⃣ The complete flow
+
+    Values.yaml sets serviceMonitor.enabled: true.
+
+    Helm runs the if check.
+
+    For each target (corebanking, mariadb, redis), it calls _servicemonitor with the name & namespace.
+
+    _servicemonitor renders a ServiceMonitor resource that tells Prometheus:
+
+        "Look in this namespace"
+
+        "Find a service with label app=<name>"
+
+        "Scrape from its metrics port every 30 seconds."
+
+💡 Key point:
+This is basically linking your applications to Prometheus automatically, without manually creating ServiceMonitor YAML files each time.
+And since it’s in Helm, you just toggle serviceMonitor.enabled to turn it on or off for all services at once.
+
+If you want, I can now draw a diagram showing how this ServiceMonitor connects Prometheus to your apps so the “Prometheus knows where to look” part becomes visually clear. That would make it click instantly.
+
+..................................HELPER_POD..............................................
+
+Alright — let’s break these down exactly like before, focusing on logic, not just describing syntax.
+1. The _servicemonitor & serviceMonitor Logic
+Purpose
+
+This is Helm templating to create Prometheus ServiceMonitor CRDs so Prometheus knows where to look for application metrics.
+ServiceMonitors are special Kubernetes objects used by the Prometheus Operator to discover services and scrape metrics automatically.
+Main Gate (If Block)
+
+{{- if .Values.serviceMonitor.enabled }}
+
+    Meaning:
+    Only render the ServiceMonitor manifests if the serviceMonitor.enabled value in values.yaml is true.
+
+    This prevents creating ServiceMonitors in environments where you don’t have Prometheus or don’t want monitoring.
+
+Multiple Monitors
+
+{{ include "_servicemonitor" (dict "name" "corebanking" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "mariadb" "namespace" "default" ) }}
+---
+{{ include "_servicemonitor" (dict "name" "redis" "namespace" "default" ) }}
+
+    Calls the same template function _servicemonitor three times.
+
+    Passes a dictionary with:
+
+        name → app label Prometheus will match against
+
+        namespace → namespace where the service lives
+
+    --- separates YAML objects so Helm renders three distinct ServiceMonitor resources.
+
+The _servicemonitor Helper
+
+{{- define "_servicemonitor" -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .name }}
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .namespace | default "default" }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+{{- end }}
+
+    apiVersion / kind → CRD type for Prometheus.
+
+    metadata.name → Uses the passed name (e.g., corebanking).
+
+    labels.release → Typically matches the Helm release name for Prometheus, so it knows this monitor belongs to it.
+
+    namespaceSelector → Prometheus will look in the given namespace.
+
+    selector.matchLabels → Finds a Service with label app=<name>.
+
+    endpoints.port → Scrapes from the service port named metrics every 30 seconds.
+
+Logic Flow:
+
+    If serviceMonitor.enabled = false → skip everything.
+
+    If enabled → loop through multiple app names and generate one ServiceMonitor per app.
+
+    Each monitor tells Prometheus:
+
+        Which namespace to check
+
+        Which service label to match
+
+        Which port and scrape interval to use.
+
+2. The Helm Label & Metadata Helpers
+
+These are utility functions to avoid repeating code for naming, labels, and metadata.
+nextcba.lib.name
+
+    Chooses chart name unless nameOverride is set.
+
+    Truncates to 63 chars (DNS-1123 limit for K8s names).
+
+nextcba.lib.chart
+
+    Combines chart name + chart version (used in labels).
+
+    Replaces + with _ (to make it label-safe).
+
+nextcba.lib.labels
+
+    Adds:
+
+        Helm chart label
+
+        Selector labels (name + instance)
+
+        App version (if exists)
+
+        Managed-by label (who deployed it)
+
+_metadataName, _metadataAnnotations, _metadataLabels
+
+    _metadataName → Uses .metadata.name if provided, else defaults to chart name.
+
+    _metadataAnnotations → Adds YAML annotations if provided.
+
+    _metadataLabels → Adds YAML labels if provided.
+
+Logic Benefit:
+All resources in the chart can call these helpers → consistent naming and labeling without copy-pasting.
+3. _pod Template
+
+This helper generates a Pod manifest based on .Values.pod.
+
+Flow:
+
+    If .Values.pod.enabled = false → nothing is created.
+
+    Otherwise:
+
+        Sets metadata with _metadataName, _metadataAnnotations, _metadataLabels.
+
+        Builds spec:
+
+            Optional affinity, tolerations, node selectors.
+
+            Main container(s) built from _container.template.
+
+            Always adds an imagePullSecret for cluster-artifactory-creds.
+
+            Optional serviceAccountName, securityContext, restartPolicy, etc.
+
+Why?
+This makes the Pod creation logic reusable — other resources (like Deployments, CronJobs) can call _pod internally without rewriting container specs.
+
+✅ In short:
+
+    serviceMonitor tells Prometheus where to scrape metrics for each service.
+
+    Label & metadata helpers ensure everything has consistent naming and labeling.
+
+    Pod helper standardizes container spec building so no YAML repetition.
+
+If you want, I can draw you a flow diagram showing exactly how serviceMonitor.enabled and _servicemonitor interact so Prometheus discovers the apps. That visual might make it even easier to follow.
+
+
+ChatGPT can make mistakes. Check important info.

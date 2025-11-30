@@ -1,0 +1,17 @@
+.....................promQL.....................
+🔹 Grafana setup
+Create a Dashboard → Add Panel → Query → Prometheus datasource.
+Paste in one of the PromQL queries above.
+Choose Graph/Time-series visualization.
+Save as Redis Dashboard, MariaDB Dashboard, and Corebanking Dashboard.
+
+
+
+⚡ Tip:
+Instead of writing everything manually, Grafana has prebuilt dashboards from Grafana.com you can import directly:
+Redis Exporter → Dashboard ID 763
+MySQL/MariaDB Exporter → Dashboard ID 7362
+Corebanking → you’ll likely need to build custom panels since metric names depend on your app.
+
+
+

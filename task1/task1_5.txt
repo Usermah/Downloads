@@ -1,0 +1,47 @@
+🔹 Official Documentation
+
+Helm Docs – Templates Guide
+👉 https://helm.sh/docs/chart_template_guide/
+
+Explains template basics, pipelines, include, define, with, if, range, etc.
+
+Covers functions like nindent, toYaml, default, dict, set.
+
+Helm Functions and Pipelines
+👉 https://helm.sh/docs/chart_template_guide/functions_and_pipelines/
+
+Full list of functions (string, YAML, dict, cryptographic, etc.).
+
+Examples of how to combine them.
+
+Go Template Language (used by Helm)
+ https://pkg.go.dev/text/template
+
+Underlying syntax reference: {{ if }}, {{ range }}, {{ define }}, {{ template }}, etc.
+🔹 Extra Resources
+
+ArtifactHub Helm Charts
+ https://artifacthub.io
+Browse real-world charts and see how they use templating.
+
+Bitnami Helm Charts GitHub
+ https://github.com/bitnami/charts
+Excellent for learning best practices — very modular, lots of _helpers.tpl examples.
+
+Kubecost Blog / Tutorials
+Search “Helm templating examples” — many tutorials walk through values.yaml → templates mapping.
+
+
+
+
+
+🔹 Local Hands-On
+
+You can experiment live with Helm templates:
+
+# Render templates with values without installing
+helm template myrelease ./mychart -f values.yaml
+
+# Debug with more info
+helm install --dry-run --debug myrelease ./mychart -f values.yaml
+

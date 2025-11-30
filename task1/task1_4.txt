@@ -1,0 +1,81 @@
+(1) Define app names in values.yaml (manual list)
+Pros:
+    Full control: you only scrape exactly what you list.
+    Easy to change without editing templates.
+    Very flexible, you can change the monitored apps without touching templates or code.
+    Easy for operators who are not developers, they just edit values.yaml.
+    Keeps templates clean and reusable.
+    
+Cons:
+    You must keep the list up to date manually when apps change.
+    Requires manual updates if new apps are deployed.
+    Risk of forgetting to add/remove an app from the list.
+
+    
+Example:
+
+serviceMonitor:
+  enabled: true
+  apps:
+    - corebanking
+    - mariadb
+    - redis
+
+Template loops over .Values.serviceMonitor.apps.
+.......................................................................................
+
+(2) Auto-discover & scrape everything matching criteria
+
+Pros:
+   Zero manual configuration : any Service with app label + metrics port is scraped automatically.
+   Perfect for dynamic environments.
+   Zero manual maintenance, any new app with metrics is auto-monitored.
+   Great for dynamic environments where apps change often. 
+    
+
+Cons:
+    Less control : could scrape unwanted Services.
+    You rely on consistent labeling (app: something).
+    Risk of scraping unwanted apps (extra noise in Prometheus).
+    Could collect a lot of data, increased load on Prometheus and apps.
+    Requires careful label matching to avoid accidental scrapes.
+   
+
+Example selector in ServiceMonitor:
+
+selector:
+  matchExpressions:
+    - key: app
+      operator: Exists
+
+keep Option 1 for production (control) and Option 2 for development (auto-discover).
+
+.......................................................................................
+
+(3) Define app names in Chart.yaml (library chart / dependencies case)
+
+Pros:
+    Useful for a library chart where you want defaults inside the chart itself.
+    Keeps the list close to chart metadata.
+    
+    
+    You keep default apps inside the chart metadata.
+    Still overridable via values.yaml if needed.
+    Works well for library charts where you ship predefined apps.
+    Keeps the list tied to the chart’s release version, good for version control.
+    Can act as documentation for what the chart expects to monitor.
+
+Cons:
+    Requires editing the chart if apps change.
+    Less flexible than values.yaml for runtime changes.
+    Not very dynamic, changing monitored apps means releasing a new chart version.
+    Less familiar place for most Helm users to configure runtime settings (people expect these in values.yaml).
+
+
+Example in Chart.yaml (using annotations or custom fields):
+
+annotations:
+  serviceMonitor.apps: corebanking,mariadb,redis
+
+Or custom values defaults in the chart itself.
+.......................................................................................

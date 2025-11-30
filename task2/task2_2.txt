@@ -1,0 +1,542 @@
+METRICS
+
+1. To get started with metrics for Corebanking, Redis and mariaDB, we need Prometheus + ServiceMonitors.
+2. Use ServiceMonitor to let Prometheus scrape redis_exporter, mysqld_exporter, and /metrics.
+
+	Step 1: Confirm Metrics Sources
+	Before we jump into Grafana dashboards, make sure Prometheus is already scraping these exporters:
+1. Corebanking App → should expose /metrics (via OpenTelemetry SDK or Prometheus client).
+2. Redis → redis_exporter (exported at /metrics usually port 9121).
+3. MariaDB → mysqld_exporter (exported at /metrics usually port 9104).
+
+But Redis, MariaDB, and Corebanking aren’t visible yet in Grafana (either their exporters are not set up, or ServiceMonitors are not targeting them).
+Do you see redis_exporter (port 9121), mysqld_exporter (9104), and your Corebanking /metrics?
+If not, the exporters or ServiceMonitors need fixing.
+
+Once exporters are up, You’ll start seeing metrics like:
+	redis_connected_clients
+	mysql_global_status_threads_connected
+	http_requests_total (from your app)	
+
+selector: {}: So Prometheus will scrape any Service that defines a metrics port.
+
+let’s fix your _servicemonitor Helm template so Prometheus will automatically discover all your exporters (Redis, MariaDB, Corebanking) without you having to hardcode them.
+
+
+🔹 What Changed
+namespaceSelector.any: true
+→ Prometheus will look in all namespaces, not just default.
+
+selector: {}
+→ No need for an app label — every Service with a metrics port will be scraped.
+
+endpoints.port: metrics
+→ Still requires the Service’s port to be named metrics.
+⚠️ If your exporters use a different name (http-metrics, exporter, tcp), either:
+
+rename the port in your Service → metrics
+or add multiple endpoints like:
+
+endpoints:
+  - port: metrics
+  - port: http-metrics
+  - port: exporter
+
+
+👉 Next step for you:
+Make sure Redis, MariaDB, and Corebanking Services have a port named metrics.
+Apply the updated _servicemonitor.
+Then check Prometheus → http://prometheus:9090/targets → you should see all three exporters showing UP.
+
+
+Observability in your stack
+Metrics → Prometheus + Grafana dashboards (what you’re setting up with ServiceMonitor).
+Logs → Loki + Promtail (ship logs from Redis, MariaDB, and Corebanking pods).
+Traces → Tempo (plus OpenTelemetry instrumentation in your Corebanking app).
+
+
+👉 Key point: The logs and traces tabs will only work if you deploy Loki + Promtail (for logs) and Tempo + OpenTelemetry instrumentation (for traces).
+
+
+
+1. Metrics (Prometheus + ServiceMonitor)
+Prometheus scrapes metrics from your services.
+The ServiceMonitor CRD (in Kubernetes) tells Prometheus where to scrape (which pods, which ports, which /metrics endpoints).
+Without a ServiceMonitor (or scrape config), Prometheus won’t know about your service, so Grafana will show empty panels for metrics.
+👉 So yes: you must have a ServiceMonitor running and working before you’ll see metrics in Grafana.
+
+
+🔑 Key Point:
+Metrics = needs ServiceMonitor (Prometheus scraping)
+Logs = needs log shipper (Promtail → Loki)
+Traces = needs app instrumentation (OpenTelemetry → Tempo)
+
+
+Question for you: do you want me to also give you sample Service manifests (for Redis, MariaDB, Corebanking) that match this ServiceMonitor (with a metrics port)? That way you’ll know for sure Prometheus will pick them up.
+..............................
+LOGS
+
+1. You need a logging pipeline like LOKI that collects and centralizes logs
+2. We need to Install Loki (log storage) + Promtail (log collector agent).
+
+3. Configure Promtail on each pod (sidecar or DaemonSet) to ship logs from:
+	Corebanking app pods (stdout/stderr logs).
+	MariaDB logs (error.log, slow_query.log).
+	Redis logs (usually in /var/log/redis/redis-server.log).
+
+Add Loki as a data source in Grafana.
+Use Grafana’s Explore tab to query logs alongside metrics.
+
+Loki itself usually runs in your Kubernetes cluster as a Deployment/StatefulSet, and you’ll pair it with Promtail (the log shipper) to collect logs from your pods/nodes.
+
+
+2. Logs (Loki)
+Logs are not collected by Prometheus or ServiceMonitor.
+Instead, you need a log collector (e.g., Promtail, FluentBit, or Vector) that ships container logs into Loki.
+Grafana then queries Loki for log data.
+If you haven’t deployed Promtail/FluentBit yet, your log panels will be empty.
+👉 So for logs, you don’t need a ServiceMonitor. You need Promtail/FluentBit → Loki → Grafana.
+
+1. Traces vs Logs
+
+Traces → Show request flows (span timelines, dependencies, latency between services).
+Logs → Text records written by your apps (errors, queries, events).
+In Grafana, you can correlate them: click a trace span → jump to logs for that request.
+
+2. How logs flow into Grafana
+
+Here’s the full picture if you want logs in Grafana:
+App / container logs (stdout/stderr, or app log framework).
+Collector / agent (e.g., OpenTelemetry Collector, Promtail, Fluent Bit).
+Collects logs.
+Adds metadata (service.name, namespace, pod).
+Exports to Loki (Grafana’s log database).
+Grafana → Connects to Loki as data source.
+You query logs with LogQL.
+You can filter by service="corebanking".
+
+
+
+
+
+Explanation
+
+receivers.filelog → tails container logs from /var/log/pods/… (standard kubelet path on nodes).
+exporters.loki → pushes logs into Loki (so Grafana can query them).
+service.pipelines.logs → wires filelog → processors → Loki.
+processors.k8sattributes → enriches logs with pod, namespace, deployment labels (so you can filter logs in Grafana easily).
+
+
+2️⃣ Logs Pipeline
+
+Purpose → Capture application/container logs (stdout, stderr, pod logs).
+Receiver → filelog (tails /var/log/pods/... on the node).
+Exporter → loki → Grafana Loki.
+Use in Grafana → In Loki datasource, you can query logs like:
+
+{namespace="banking", app="corebanking"}
+
+and see the raw log lines (info, error, debug).
+Example → Your corebanking pod logs:
+
+2025-08-16 15:32:01 ERROR Failed to connect to MariaDB
+
+..............................
+TRACES
+1. Make sure your apps send traces
+Tempo doesn’t “scrape” like Prometheus. Instead, your apps must push traces. That means:
+Corebanking, Redis, MariaDB need to be instrumented with OpenTelemetry SDKs or Jaeger/Zipkin clients.
+Example:
+If Corebanking is Java → use OpenTelemetry Java agent or Spring Sleuth.
+If MariaDB (as DB) → you’ll see traces when your application calls MariaDB (not the DB engine itself).
+Redis → similar, only traced if your app includes Redis calls inside instrumented code.
+👉 Without instrumentation, Tempo will show empty dashboards, because it only stores what apps send.
+
+
+2. Deploy an OpenTelemetry Collector (recommended)
+Instead of sending traces directly from each app → Tempo, it’s better to have a collector in between.
+Collector receives traces (OTLP/Jaeger/Zipkin formats), batches them, and forwards to Tempo.
+Typical pipeline:
+App (OpenTelemetry SDK) → OpenTelemetry Collector → Tempo
+
+
+3. Configure Grafana panels for traces
+Once Tempo is a datasource, in Grafana you can:
+Use the “Explore” tab → select Tempo datasource → run queries (search traces by service name).
+Or in a dashboard panel → choose “Trace to logs/metrics” panels.
+Grafana lets you link metrics → logs → traces so you can jump between them for debugging.
+
+So to summarize for you:
+Choose Tempo in Grafana ✅
+Instrument your apps with OpenTelemetry SDKs (to actually produce traces).
+Deploy an OpenTelemetry Collector to route traces → Tempo.
+Explore in Grafana (Tempo datasource, Trace panels).
+
+. Unlike Prometheus scraping metrics automatically, Tempo will sit empty until something pushes traces into it.
+
+
+What your app (Corebanking) must do:
+Your app itself must emit traces. To do that, you configure it with environment variables (or code instrumentation).
+That’s where you give it its name, sampling, and tell it where to send traces (the Collector service you deployed).
+
+
+4. Grafana setup
+You already said Tempo is added as a data source.
+Now:
+
+Go to Explore → choose Tempo as source.
+You should see a dropdown with services (corebanking, etc.) once your app sends traces.
+
+
+
+✅ 5. (Optional) Dashboards
+If you want a dedicated “Corebanking Dashboard” with 3 tabs (Logs, Metrics, Traces):
+Logs → use Loki data source.
+Metrics → use Prometheus data source.
+Traces → use Tempo data source.
+That gives you the full observability stack in one place. 🎯
+
+
+
+
+2. For distributed tracing, you need an OpenTelemetry-based setup:
+	OpenTelemetry SDK/agent in Corebanking App → instrument code to generate traces.
+	Export traces to a backend:
+	Tempo (Grafana’s tracing backend, integrates nicely with Loki + Prometheus).
+	
+	
+	Database visibility:
+MariaDB and Redis don’t natively emit traces, but queries and calls from the app can be traced if your Corebanking service instrumentation includes database spans (e.g., OpenTelemetry auto-instrumentation for SQL clients, Redis clients).
+
+
+3. Traces (Tempo)
+Traces are separate again.
+Your app must be instrumented with OpenTelemetry/Jaeger/Zipkin SDKs to send trace spans to Tempo.
+Grafana then queries Tempo to visualize traces.
+No ServiceMonitor here either — because tracing is push-based, not scrape-based.
+👉 If your apps aren’t instrumented for tracing, your “Trace” panels will also be empty.
+
+
+Do you need to know the app names (like corebanking)?
+Yes — but only for tagging in the traces.
+The Collector itself doesn’t care about your app names.
+Each app must set its own OTEL_SERVICE_NAME (or service.name resource attribute) so that traces in Grafana/Tempo appear under the right service.
+
+Example:
+Corebanking app → OTEL_SERVICE_NAME=corebanking
+Redis client side (inside your corebanking app) → spans will automatically appear under that same
+corebanking trace.
+MariaDB client side (from your app) → same thing, spans flow under corebanking.
+
+💡 So you don’t set Redis or MariaDB service names manually — they appear as child spans of your app’s trace once the app is instrumented.
+If you also instrument other apps (e.g. a reporting service, API gateway, etc.), each of them gets its own service name. That way Tempo shows the right services and you can click between them.
+
+Do you want me to adapt the manifests to match your repo structure (you show me your folder tree), and also draft the deployment snippet for your corebanking app with the right OTEL_SERVICE_NAME?
+
+
+What you already have
+Grafana + Tempo = backend + UI to view traces.
+Otel Collector = receives traces and ships them to Tempo.
+🔹 What your app (Corebanking) must do
+
+Your app itself must emit traces. To do that, you configure it with environment variables (or code instrumentation).
+That’s where you give it its name, sampling, and tell it where to send traces (the Collector service you deployed).
+
+
+Verify in Grafana
+In Grafana, go to the Explore section.
+Pick the Tempo/Tracing data source (whatever you configured).
+Search for service.name="corebanking" (Grafana uses the OTEL OTEL_SERVICE_NAME).
+You should now see traces from your app 🎉.
+
+
+The files you added
+
+You said you added OTEL manifests like these:
+a. namespace.yaml
+Use: Creates a dedicated namespace (usually monitoring) to group your observability tools (otel-collector, Prometheus, Tempo, Grafana).
+Why: Keeps things organized and avoids mixing your app pods with monitoring tools.
+
+b. otel-collector-configmap.yaml
+Use: Defines the configuration for the OpenTelemetry Collector.
+Inputs (receivers) → how traces/metrics/logs come in (e.g. OTLP gRPC, HTTP).
+Processors → what to do with the data (batch, add metadata, sampling).
+Exporters → where to send data (Tempo/Jaeger for traces, Prometheus for metrics).
+Why: This is the brain of OTEL. Without it, the collector doesn’t know what to do with data.
+
+c. otel-collector-deployment.yaml
+Use: Runs the OTEL Collector pod(s).
+Why: You need a running collector instance to actually receive and forward telemetry.
+Your apps can’t talk directly to Grafana; they talk to OTEL Collector.
+
+d. otel-collector-service.yaml
+Use: Exposes the collector to your apps inside Kubernetes via a stable DNS name (otel-collector.monitoring.svc.cluster.local:4317).
+Why: Your apps (corebanking, redis-client, mariadb-client) need to know where to send telemetry. This service is that “address”.
+
+
+
+2. Why you edited your app deployment
+For corebanking (and later MariaDB, Redis), you added environment variables like:
+
+env:
+  - name: OTEL_SERVICE_NAME
+    value: corebanking
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: http://otel-collector.monitoring.svc.cluster.local:4317
+  - name: OTEL_TRACES_EXPORTER
+    value: otlp
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: deployment.environment=prod
+
+
+
+    OTEL_SERVICE_NAME → identifies the service (shows up in Grafana as “corebanking”).
+    OTEL_EXPORTER_OTLP_ENDPOINT → tells the app where to send traces (to your OTEL collector).
+    Other vars → control protocol, exporters, and add useful metadata.
+
+👉 Reason: Without this, your app won’t know where to send traces or what name to use. That’s why you had to edit the deployment.
+
+
+3. How traces flow to Grafana
+
+Here’s the pipeline you just built:
+
+1. Your app (corebanking / redis-client / mariadb-client)
+
+	Generates traces using OTEL SDK/auto-instrumentation.
+	Sends them to the OTEL Collector via OTLP (4317).
+
+2. OTEL Collector
+
+	Receives data from multiple services.
+	Batches/processes it.
+	Exports to Tempo (or Jaeger/other tracing backend).
+
+3. Tempo (or Jaeger)
+
+	Stores traces in a distributed tracing database.
+
+4. Grafana
+
+	Connects to Tempo as a data source.
+	You search for service.name="corebanking" (or redis-client, mariadb-client).
+	Grafana visualizes the trace spans, timelines, dependencies.
+	
+	
+	4. Getting traces for each service
+
+Corebanking app:
+You already updated its Deployment with OTEL env vars.
+✅ Once instrumented, it will start sending traces.
+
+MariaDB:
+Use the OTEL Java/Python/Go instrumentation for DB client (depending on your app’s language).
+Another option → run otel-collector with a mysqlreceiver to collect query metrics and traces.
+
+Redis:
+Use the Redis client library with OTEL instrumentation in your app.
+Or deploy redis_exporter (for metrics) + client-side instrumentation for traces.
+
+
+✅ In short:
+You added OTEL files to deploy the collector (receiver + exporter).
+You edited your app deployment so it knows how to send traces.
+To see traces in Grafana, your app + DB clients must be instrumented. Then they’ll show up as corebanking, mariadb-client, redis-client in Grafana’s Tempo explorer.
+
+
+1️⃣ Traces Pipeline
+
+Purpose → Capture request flow (which service calls which, how long, errors, latency).
+Receiver → otlp (apps send traces using OpenTelemetry SDK/auto-instrumentation).
+Exporter → otlp → Tempo.
+Use in Grafana → In Tempo, you can search traces by service name (corebanking, redis-client, mariadb-client) and see request spans, timings, dependencies.
+
+Example → You make a request to corebanking. You see the trace:
+Client → Corebanking API → MariaDB → Redis.
+Each span shows duration + errors.
+..............................
+servicemonitor
+
+
+
+| Feature            | **Traces** (Tempo)                            | **Logs** (Loki)                                    |
+| ------------------ | --------------------------------------------- | -------------------------------------------------- |
+| **What they show** | Request flow + timings (spans)                | Raw application/system messages                    |
+| **Granularity**    | High-level events per request/span            | Line-by-line messages                              |
+| **Best for**       | Performance, bottlenecks, errors in workflows | Debugging issues, error stack traces               |
+| **Data source**    | Apps with OTEL SDK (OTLP → Collector → Tempo) | Kubernetes stdout/stderr logs (→ Collector → Loki) |
+| **Grafana view**   | Trace explorer (dependency graphs, spans)     | Log explorer (text search, filters, regex)         |
+
+👉 The reason you edited your deployment (env: with OTEL vars) was for traces.
+👉 The reason you edited the ConfigMap (filelog → loki) was for logs.
+
+They complement each other:
+
+Traces tell you where something went wrong.
+Logs tell you what exactly happened.
+
+
+✅ If all of the above are correct:
+
+Metrics → Prometheus + ServiceMonitors + Grafana dashboards.
+Logs → Otel → Loki → Grafana Explore.
+Traces → Otel → Tempo → Grafana Explore.
+Bonus → Link traces ↔ logs in Grafana for root cause analysis.
+
+
+FINAL:
+
+📊 1. Metrics (ServiceMonitor → Prometheus → Grafana)
+
+For ServiceMonitor to work, you need:
+
+Exporter running
+
+Corebanking → app must expose /metrics (via Prometheus SDK or middleware).
+
+MariaDB → mysqld-exporter.
+
+Redis → redis-exporter.
+
+Service with correct port & label
+
+Each exporter or app metrics endpoint must be exposed via a Kubernetes Service.
+
+Example:
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-metrics
+  labels:
+    app: redis
+spec:
+  ports:
+    - name: metrics
+      port: 9121   # redis-exporter port
+  selector:
+    app: redis
+
+ServiceMonitor with matching selector
+
+Must point to the above Service labels.
+
+Example:
+
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis-servicemonitor
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels:
+      app: redis   # must match Service label
+  endpoints:
+    - port: metrics
+      interval: 15s
+
+Prometheus watching the namespace
+Your Prometheus CR must have serviceMonitorNamespaceSelector covering the namespace where services live.
+Grafana Datasource (Prometheus)
+prometheus.monitoring.svc.cluster.local:9090 must be configured in Grafana.
+Dashboards must query the correct datasource.
+
+📜 2. Logs (Otel Collector → Loki → Grafana)
+
+For logs to appear in Grafana:
+Otel Collector filelog receiver enabled
+
+receivers:
+  filelog:
+    include: [ /var/log/pods/*/*/*.log ]
+    start_at: beginning
+
+➝ Must mount /var/log/pods from the host.
+
+Pod logs accessible
+Apps (corebanking, MariaDB, Redis) must log to stdout/stderr (Kubernetes automatically writes them to /var/log/pods/...).
+Exporter to Loki configured
+
+exporters:
+  loki:
+    endpoint: http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push
+
+Pipeline set
+service:
+  pipelines:
+    logs:
+      receivers: [filelog]
+      processors: [k8sattributes, batch]
+      exporters: [loki]
+
+Loki running + Service
+Loki service name/port must match the Otel config.
+Grafana Datasource (Loki)
+Loki datasource added → logs visible in Grafana Explore.
+
+⏱️ 3. Traces (Otel Collector → Tempo → Grafana)
+
+For traces to work:
+Corebanking instrumented with OTel SDK
+Env vars in Deployment:
+
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: http://otel-collector.monitoring.svc.cluster.local:4317
+- name: OTEL_SERVICE_NAME
+  value: corebanking
+
+
+Language-specific SDK must be included in app.
+DB instrumentations (optional but recommended)
+MariaDB driver with OTel auto-instrumentation → DB queries show up in spans.
+Redis client with OTel instrumentation.
+Otel Collector trace pipeline
+
+receivers:
+  otlp:
+    protocols:
+      grpc: {}
+      http: {}
+
+exporters:
+  otlp:
+    endpoint: tempo.monitoring.svc.cluster.local:4317
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, batch]
+      exporters: [otlp]
+
+Tempo running + Service
+tempo.monitoring.svc.cluster.local:4317 reachable.
+Grafana Datasource (Tempo)
+Tempo datasource added → traces visible in Grafana Explore.
+
+
+
+Redis Exporter
+Runs as a Deployment/Pod inside your cluster (sidecar with Redis or as a standalone exporter).
+Exposes a /metrics endpoint (usually on port 9121).
+You then create a Service (e.g. redis-exporter) pointing to that Pod so Prometheus can scrape it.
+
+MariaDB Exporter (mysqld_exporter)
+Same idea: runs as a Pod/Deployment.
+Connects to your MariaDB instance (needs DB user with permissions to collect metrics).
+Exposes /metrics (default port 9104).
+You expose it via a Service for Prometheus scraping.
+
+Corebanking App
+If you already instrumented your app with Prometheus client/OTel Prometheus exporter → your app itself exposes /metrics (on its metrics port).
+No need for a separate exporter, unless the app has no native instrumentation.
+
+
+
+🎯 Summary (Success Path)
+Metrics → exporter pods → Service → ServiceMonitor → Prometheus → Grafana dashboards.
+Logs → apps log to stdout → Otel filelog → Loki → Grafana Explore.
+Traces → apps instrumented → Otel → Tempo → Grafana Explore.
